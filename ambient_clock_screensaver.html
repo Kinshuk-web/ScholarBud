@@ -1,0 +1,1286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Ambient Clock Screensaver</title>
+  <style>
+    :root {
+      --bg-color: #000000;
+      --clock-color: #ffffff;
+      --clock-opacity: 0.92;
+      --clock-scale: 1;
+      --overlay-opacity: 0.45;
+      --ui-bg: rgba(18, 18, 22, 0.72);
+      --ui-border: rgba(255, 255, 255, 0.14);
+      --ui-text: #f3f4f6;
+      --ui-muted: #9ca3af;
+      --accent: #60a5fa;
+      --safe-top: env(safe-area-inset-top, 16px);
+      --safe-right: env(safe-area-inset-right, 16px);
+      --safe-bottom: env(safe-area-inset-bottom, 16px);
+      --safe-left: env(safe-area-inset-left, 16px);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--bg-color);
+      color: var(--ui-text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Hide cursor when idle */
+    body.idle {
+      cursor: none;
+    }
+
+    /* Background Media Layer */
+    #bg-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      background: #000000;
+      transition: background 0.4s ease;
+    }
+
+    #bg-layer.gradient {
+      background: radial-gradient(circle at 50% 35%, #1e293b 0%, #090d16 55%, #000000 100%);
+    }
+
+    /* Local Video Cover */
+    #local-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      display: none;
+    }
+
+    /* YouTube Iframe Cover Container */
+    #yt-wrapper {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      display: none;
+    }
+
+    /* Classic 16:9 cover technique for any viewport aspect ratio */
+    #yt-iframe {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100vw;
+      height: 56.25vw; /* 16:9 ratio */
+      min-height: 100dvh;
+      min-width: 177.78dvh; /* 16:9 ratio */
+      transform: translate(-50%, -50%) scale(1.06); /* Slight scale removes edge artifacts */
+      border: 0;
+      pointer-events: none;
+    }
+
+    /* Dimming Overlay for Clock Readability */
+    #dim-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      background: #000000;
+      opacity: var(--overlay-opacity);
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+
+    /* Clock Stage */
+    #clock-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+      pointer-events: none;
+      text-align: center;
+    }
+
+    #clock-container {
+      color: var(--clock-color);
+      opacity: var(--clock-opacity);
+      transform: translate3d(0, 0, 0) scale(var(--clock-scale));
+      transition: transform 2.5s cubic-bezier(0.25, 0.1, 0.25, 1), opacity 0.25s ease, color 0.25s ease;
+      will-change: transform;
+      text-shadow: 0 4px 32px rgba(0, 0, 0, 0.55);
+    }
+
+    #time-display {
+      display: flex;
+      align-items: baseline;
+      justify-content: center;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+      font-size: clamp(3.5rem, 18vw, 18rem);
+      white-space: nowrap;
+    }
+
+    #time-seconds {
+      font-size: 0.36em;
+      font-weight: 500;
+      opacity: 0.72;
+      margin-left: 0.12em;
+      letter-spacing: -0.02em;
+    }
+
+    #time-ampm {
+      font-size: 0.22em;
+      font-weight: 600;
+      opacity: 0.75;
+      margin-left: 0.22em;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #date-display {
+      margin-top: clamp(0.6rem, 2vmin, 1.5rem);
+      font-size: clamp(0.95rem, 2.8vw, 2.1rem);
+      font-weight: 400;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      opacity: 0.78;
+    }
+
+    /* Portrait mobile tuning */
+    @media (max-aspect-ratio: 3/4) {
+      #time-display {
+        font-size: clamp(3rem, 21vw, 8.5rem);
+      }
+      #date-display {
+        font-size: clamp(0.85rem, 3.8vw, 1.35rem);
+      }
+    }
+
+    /* Floating Control Bar */
+    #controls {
+      position: fixed;
+      bottom: calc(var(--safe-bottom) + 12px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 999px;
+      background: var(--ui-bg);
+      border: 1px solid var(--ui-border);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    body.idle #controls {
+      opacity: 0;
+      transform: translate(-50%, 14px);
+      pointer-events: none;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 42px;
+      min-width: 42px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ui-text);
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .icon-btn:active {
+      background: rgba(255, 255, 255, 0.2);
+    }
+
+    .icon-btn.active {
+      background: rgba(96, 165, 250, 0.22);
+      color: #93c5fd;
+    }
+
+    .icon-btn svg {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+    }
+
+    .btn-label {
+      display: none;
+    }
+
+    @media (min-width: 640px) {
+      .btn-label {
+        display: inline;
+      }
+    }
+
+    /* Settings Drawer */
+    #settings-drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 20;
+      width: min(360px, 92vw);
+      padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 18px) calc(var(--safe-bottom) + 20px) 20px;
+      background: rgba(14, 14, 18, 0.88);
+      border-left: 1px solid var(--ui-border);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      box-shadow: -12px 0 40px rgba(0, 0, 0, 0.65);
+      overflow-y: auto;
+      transform: translateX(100%);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    #settings-drawer.open {
+      transform: translateX(0);
+    }
+
+    .drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--ui-border);
+    }
+
+    .drawer-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .section-title {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ui-muted);
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 36px;
+      font-size: 0.9rem;
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      padding: 4px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    .segmented button {
+      border: 0;
+      border-radius: 8px;
+      padding: 8px 6px;
+      background: transparent;
+      color: var(--ui-muted);
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+
+    .segmented button.active {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+
+    /* Toggle Switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider-toggle {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    .slider-toggle::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform 0.2s ease;
+    }
+
+    .switch input:checked + .slider-toggle {
+      background: var(--accent);
+    }
+
+    .switch input:checked + .slider-toggle::before {
+      transform: translateX(20px);
+    }
+
+    /* Range & Inputs */
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .range-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.84rem;
+      color: var(--ui-text);
+    }
+
+    .range-val {
+      color: var(--ui-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .text-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--ui-border);
+      background: rgba(255, 255, 255, 0.06);
+      color: #ffffff;
+      font-size: 0.88rem;
+      outline: none;
+    }
+
+    .text-input:focus {
+      border-color: var(--accent);
+    }
+
+    .primary-btn {
+      width: 100%;
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #0b1120;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+
+    .primary-btn:hover {
+      opacity: 0.9;
+    }
+
+    .file-label {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px dashed rgba(255, 255, 255, 0.3);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--ui-text);
+      font-size: 0.86rem;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: center;
+    }
+
+    .file-label:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .color-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    input[type="color"] {
+      width: 34px;
+      height: 28px;
+      padding: 0;
+      border: 1px solid var(--ui-border);
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .hint-text {
+      font-size: 0.76rem;
+      color: var(--ui-muted);
+      line-height: 1.4;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Toast Message Box */
+    #toast {
+      position: fixed;
+      top: calc(var(--safe-top) + 14px);
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 40;
+      padding: 10px 16px;
+      border-radius: 999px;
+      background: rgba(20, 20, 26, 0.92);
+      border: 1px solid var(--ui-border);
+      color: #ffffff;
+      font-size: 0.84rem;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      max-width: 90vw;
+      text-align: center;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <!-- Background Layer: Solid/Gradient, Local Video, or YouTube -->
+  <div id="bg-layer">
+    <video id="local-video" autoplay loop muted playsinline webkit-playsinline></video>
+    <div id="yt-wrapper">
+      <iframe
+        id="yt-iframe"
+        title="YouTube Background Video"
+        allow="autoplay; encrypted-media; picture-in-picture"
+        allowfullscreen
+        referrerpolicy="strict-origin-when-cross-origin"
+      ></iframe>
+    </div>
+  </div>
+
+  <!-- Dim Overlay for Readability -->
+  <div id="dim-overlay"></div>
+
+  <!-- Clock Display -->
+  <main id="clock-stage" aria-live="off">
+    <div id="clock-container">
+      <div id="time-display">
+        <span id="time-hm">00:00</span><span id="time-seconds">:00</span><span id="time-ampm"></span>
+      </div>
+      <div id="date-display">Friday, December 18, 2026</div>
+    </div>
+  </main>
+
+  <!-- Toast Notification -->
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Floating Auto-Hide Control Bar -->
+  <nav id="controls" aria-label="Screensaver controls">
+    <button id="btn-fullscreen" class="icon-btn" title="Toggle Fullscreen (F)">
+      <svg id="icon-fs-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+      </svg>
+      <svg id="icon-fs-exit" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+      </svg>
+      <span class="btn-label">Fullscreen</span>
+    </button>
+
+    <button id="btn-mute" class="icon-btn hidden" title="Mute / Unmute Video (Space)">
+      <svg id="icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5L6 9H2v6h4l5 4V5z" />
+        <line x1="23" y1="9" x2="17" y2="15" />
+        <line x1="17" y1="9" x2="23" y2="15" />
+      </svg>
+      <svg id="icon-unmuted" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5L6 9H2v6h4l5 4V5z" />
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+      </svg>
+      <span class="btn-label" id="mute-label">Muted</span>
+    </button>
+
+    <button id="btn-wakelock" class="icon-btn" title="Keep Screen Awake">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5" />
+        <line x1="12" y1="1" x2="12" y2="3" />
+        <line x1="12" y1="21" x2="12" y2="23" />
+        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+        <line x1="1" y1="12" x2="3" y2="12" />
+        <line x1="21" y1="12" x2="23" y2="12" />
+        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+      </svg>
+      <span class="btn-label">Awake</span>
+    </button>
+
+    <button id="btn-settings" class="icon-btn" title="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+      <span class="btn-label">Settings</span>
+    </button>
+  </nav>
+
+  <!-- Settings Drawer -->
+  <aside id="settings-drawer" aria-label="Screensaver settings">
+    <div class="drawer-header">
+      <div class="drawer-title">Screensaver Settings</div>
+      <button id="btn-close-drawer" class="icon-btn" title="Close Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- Background Source -->
+    <section class="section">
+      <div class="section-title">Background Source</div>
+      <div class="segmented" role="tablist">
+        <button id="src-none" class="active" data-source="none">None</button>
+        <button id="src-youtube" data-source="youtube">YouTube</button>
+        <button id="src-local" data-source="local">Device Video</button>
+      </div>
+
+      <div id="panel-none" class="section">
+        <div class="row">
+          <label for="opt-gradient">Subtle Dark Gradient</label>
+          <label class="switch">
+            <input type="checkbox" id="opt-gradient" />
+            <span class="slider-toggle"></span>
+          </label>
+        </div>
+        <p class="hint-text">Pure black (#000000) is recommended for OLED screens.</p>
+      </div>
+
+      <div id="panel-youtube" class="section hidden">
+        <input id="yt-url-input" class="text-input" type="url" placeholder="Paste YouTube URL (watch, youtu.be, shorts)" />
+        <button id="btn-load-yt" class="primary-btn">Load YouTube Video</button>
+        <p class="hint-text">Supports standard, short, embed, and Shorts links. Auto-plays muted & looped to satisfy browser policies.</p>
+      </div>
+
+      <div id="panel-local" class="section hidden">
+        <label class="file-label" for="local-file-input">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          <span id="local-file-name">Choose Video from Device</span>
+        </label>
+        <input id="local-file-input" type="file" accept="video/*" class="hidden" />
+        <p class="hint-text">Plays directly on your device with zero upload using Object URLs. Safe for iOS & Android.</p>
+      </div>
+
+      <div>
+        <div class="range-header">
+          <label for="opt-dim">Background Dim</label>
+          <span id="val-dim" class="range-val">45%</span>
+        </div>
+        <input id="opt-dim" type="range" min="0" max="90" value="45" />
+      </div>
+    </section>
+
+    <!-- Clock Options -->
+    <section class="section">
+      <div class="section-title">Clock Display</div>
+
+      <div class="row">
+        <label for="opt-24h">24-Hour Format</label>
+        <label class="switch">
+          <input type="checkbox" id="opt-24h" />
+          <span class="slider-toggle"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label for="opt-seconds">Show Seconds</label>
+        <label class="switch">
+          <input type="checkbox" id="opt-seconds" checked />
+          <span class="slider-toggle"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label for="opt-date">Show Date</label>
+        <label class="switch">
+          <input type="checkbox" id="opt-date" checked />
+          <span class="slider-toggle"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label for="opt-burnin">OLED Burn-in Shift</label>
+        <label class="switch">
+          <input type="checkbox" id="opt-burnin" checked />
+          <span class="slider-toggle"></span>
+        </label>
+      </div>
+
+      <div>
+        <div class="range-header">
+          <label for="opt-scale">Clock Scale</label>
+          <span id="val-scale" class="range-val">100%</span>
+        </div>
+        <input id="opt-scale" type="range" min="50" max="140" value="100" />
+      </div>
+
+      <div>
+        <div class="range-header">
+          <label for="opt-opacity">Clock Opacity</label>
+          <span id="val-opacity" class="range-val">92%</span>
+        </div>
+        <input id="opt-opacity" type="range" min="25" max="100" value="92" />
+      </div>
+
+      <div class="row">
+        <label for="opt-color">Clock Color</label>
+        <div class="color-row">
+          <input id="opt-color" type="color" value="#ffffff" />
+          <button id="btn-reset-color" class="icon-btn" style="height:30px;padding:0 10px;font-size:0.78rem;border:1px solid var(--ui-border);">Reset</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-title">Shortcuts</div>
+      <p class="hint-text">
+        <strong>F</strong> Fullscreen &nbsp;&bull;&nbsp;
+        <strong>H</strong> Hide/Show UI &nbsp;&bull;&nbsp;
+        <strong>Space</strong> Mute/Unmute video
+      </p>
+    </section>
+  </aside>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const STORAGE_KEY = 'ambient_clock_prefs_v1';
+
+      const defaultPrefs = {
+        use24h: false,
+        showSeconds: true,
+        showDate: true,
+        burnInShift: true,
+        clockScale: 100,
+        clockOpacity: 92,
+        clockColor: '#ffffff',
+        dimOpacity: 45,
+        useGradient: false,
+        source: 'none',
+        youtubeUrl: ''
+      };
+
+      let prefs = { ...defaultPrefs };
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) prefs = { ...defaultPrefs, ...JSON.parse(saved) };
+      } catch (e) {
+        // Ignore storage errors in private browsing modes
+      }
+
+      // Elements
+      const el = {
+        bgLayer: document.getElementById('bg-layer'),
+        localVideo: document.getElementById('local-video'),
+        ytWrapper: document.getElementById('yt-wrapper'),
+        ytIframe: document.getElementById('yt-iframe'),
+        dimOverlay: document.getElementById('dim-overlay'),
+        clockContainer: document.getElementById('clock-container'),
+        timeHm: document.getElementById('time-hm'),
+        timeSeconds: document.getElementById('time-seconds'),
+        timeAmpm: document.getElementById('time-ampm'),
+        dateDisplay: document.getElementById('date-display'),
+        toast: document.getElementById('toast'),
+        controls: document.getElementById('controls'),
+        btnFullscreen: document.getElementById('btn-fullscreen'),
+        iconFsEnter: document.getElementById('icon-fs-enter'),
+        iconFsExit: document.getElementById('icon-fs-exit'),
+        btnMute: document.getElementById('btn-mute'),
+        iconMuted: document.getElementById('icon-muted'),
+        iconUnmuted: document.getElementById('icon-unmuted'),
+        muteLabel: document.getElementById('mute-label'),
+        btnWakeLock: document.getElementById('btn-wakelock'),
+        btnSettings: document.getElementById('btn-settings'),
+        drawer: document.getElementById('settings-drawer'),
+        btnCloseDrawer: document.getElementById('btn-close-drawer'),
+        srcButtons: document.querySelectorAll('.segmented button'),
+        panelNone: document.getElementById('panel-none'),
+        panelYoutube: document.getElementById('panel-youtube'),
+        panelLocal: document.getElementById('panel-local'),
+        optGradient: document.getElementById('opt-gradient'),
+        ytUrlInput: document.getElementById('yt-url-input'),
+        btnLoadYt: document.getElementById('btn-load-yt'),
+        localFileInput: document.getElementById('local-file-input'),
+        localFileName: document.getElementById('local-file-name'),
+        optDim: document.getElementById('opt-dim'),
+        valDim: document.getElementById('val-dim'),
+        opt24h: document.getElementById('opt-24h'),
+        optSeconds: document.getElementById('opt-seconds'),
+        optDate: document.getElementById('opt-date'),
+        optBurnIn: document.getElementById('opt-burnin'),
+        optScale: document.getElementById('opt-scale'),
+        valScale: document.getElementById('val-scale'),
+        optOpacity: document.getElementById('opt-opacity'),
+        valOpacity: document.getElementById('val-opacity'),
+        optColor: document.getElementById('opt-color'),
+        btnResetColor: document.getElementById('btn-reset-color')
+      };
+
+      // State
+      let tickTimer = null;
+      let idleTimer = null;
+      let burnInTimer = null;
+      let toastTimer = null;
+      let wakeLockSentinel = null;
+      let wakeLockDesired = false;
+      let localObjectUrl = null;
+      let isYtMuted = true;
+      let currentYtId = null;
+
+      function savePrefs() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+        } catch (e) {}
+      }
+
+      function showToast(msg, duration = 2600) {
+        el.toast.textContent = msg;
+        el.toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.remove('show');
+        }, duration);
+      }
+
+      /* ---------------- Clock Rendering ---------------- */
+      const dateFormatter = new Intl.DateTimeFormat(undefined, {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      });
+
+      function updateClock() {
+        const now = new Date();
+        let hours = now.getHours();
+        const minutes = String(now.getMinutes()).padStart(2, '0');
+        const seconds = String(now.getSeconds()).padStart(2, '0');
+
+        let ampm = '';
+        if (!prefs.use24h) {
+          ampm = hours >= 12 ? 'PM' : 'AM';
+          hours = hours % 12 || 12;
+        }
+        const hoursStr = prefs.use24h ? String(hours).padStart(2, '0') : String(hours);
+
+        el.timeHm.textContent = `${hoursStr}:${minutes}`;
+        el.timeSeconds.textContent = `:${seconds}`;
+        el.timeSeconds.classList.toggle('hidden', !prefs.showSeconds);
+        el.timeAmpm.textContent = ampm;
+        el.timeAmpm.classList.toggle('hidden', prefs.use24h);
+
+        el.dateDisplay.classList.toggle('hidden', !prefs.showDate);
+        if (prefs.showDate) {
+          el.dateDisplay.textContent = dateFormatter.format(now);
+        }
+      }
+
+      function scheduleNextTick() {
+        clearTimeout(tickTimer);
+        if (document.hidden) return;
+        const now = Date.now();
+        // Align tightly to the next second (or next minute if seconds hidden)
+        const interval = prefs.showSeconds ? 1000 : 60000;
+        const delay = interval - (now % interval) + 12;
+        tickTimer = setTimeout(() => {
+          updateClock();
+          scheduleNextTick();
+        }, delay);
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          clearTimeout(tickTimer);
+        } else {
+          updateClock();
+          scheduleNextTick();
+          if (wakeLockDesired) requestWakeLock(true);
+        }
+      });
+
+      /* ---------------- OLED Burn-in Shift ---------------- */
+      function applyBurnInShift() {
+        if (!prefs.burnInShift) {
+          el.clockContainer.style.transform = `translate3d(0, 0, 0) scale(${prefs.clockScale / 100})`;
+          return;
+        }
+        // Gentle +/- 18px shift every 45 seconds
+        const x = Math.round((Math.random() - 0.5) * 36);
+        const y = Math.round((Math.random() - 0.5) * 28);
+        el.clockContainer.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${prefs.clockScale / 100})`;
+      }
+
+      function restartBurnInTimer() {
+        clearInterval(burnInTimer);
+        if (prefs.burnInShift) {
+          burnInTimer = setInterval(applyBurnInShift, 45000);
+        }
+        applyBurnInShift();
+      }
+
+      /* ---------------- Auto-Hide UI ---------------- */
+      function resetIdleTimer() {
+        document.body.classList.remove('idle');
+        clearTimeout(idleTimer);
+        if (el.drawer.classList.contains('open')) return;
+        idleTimer = setTimeout(() => {
+          document.body.classList.add('idle');
+        }, 3000);
+      }
+
+      ['mousemove', 'mousedown', 'touchstart', 'pointerdown', 'keydown'].forEach((evt) => {
+        window.addEventListener(evt, resetIdleTimer, { passive: true });
+      });
+
+      /* ---------------- Fullscreen ---------------- */
+      function isFullscreen() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement);
+      }
+
+      function updateFullscreenUI() {
+        const fs = isFullscreen();
+        el.iconFsEnter.classList.toggle('hidden', fs);
+        el.iconFsExit.classList.toggle('hidden', !fs);
+      }
+
+      async function toggleFullscreen() {
+        const docEl = document.documentElement;
+        try {
+          if (!isFullscreen()) {
+            if (docEl.requestFullscreen) {
+              await docEl.requestFullscreen();
+            } else if (docEl.webkitRequestFullscreen) {
+              await docEl.webkitRequestFullscreen();
+            } else {
+              showToast('On iOS Safari, use Share → Add to Home Screen for fullscreen.');
+            }
+          } else {
+            if (document.exitFullscreen) {
+              await document.exitFullscreen();
+            } else if (document.webkitExitFullscreen) {
+              await document.webkitExitFullscreen();
+            }
+          }
+        } catch (err) {
+          showToast('Fullscreen is restricted on this device/browser.');
+        }
+      }
+
+      document.addEventListener('fullscreenchange', updateFullscreenUI);
+      document.addEventListener('webkitfullscreenchange', updateFullscreenUI);
+
+      /* ---------------- Screen Wake Lock ---------------- */
+      async function requestWakeLock(silent = false) {
+        if (!('wakeLock' in navigator)) {
+          if (!silent) showToast('Wake Lock API is not supported in this browser.');
+          return;
+        }
+        try {
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          wakeLockDesired = true;
+          el.btnWakeLock.classList.add('active');
+          if (!silent) showToast('Screen Wake Lock enabled');
+          wakeLockSentinel.addEventListener('release', () => {
+            el.btnWakeLock.classList.remove('active');
+          });
+        } catch (err) {
+          if (!silent) showToast('Could not enable Wake Lock.');
+        }
+      }
+
+      async function toggleWakeLock() {
+        if (wakeLockSentinel && !wakeLockSentinel.released) {
+          wakeLockDesired = false;
+          await wakeLockSentinel.release();
+          wakeLockSentinel = null;
+          el.btnWakeLock.classList.remove('active');
+          showToast('Screen Wake Lock disabled');
+        } else {
+          await requestWakeLock(false);
+        }
+      }
+
+      /* ---------------- Video Sources ---------------- */
+      function parseYouTubeId(url) {
+        if (!url) return null;
+        try {
+          const parsed = new URL(url.trim());
+          const host = parsed.hostname.replace(/^www\./, '');
+          if (host === 'youtu.be') {
+            return parsed.pathname.slice(1).split('/')[0] || null;
+          }
+          if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+            if (parsed.searchParams.get('v')) return parsed.searchParams.get('v');
+            const match = parsed.pathname.match(/^\/(?:embed|shorts|live|v)\/([a-zA-Z0-9_-]{6,})/);
+            if (match) return match[1];
+          }
+        } catch (e) {
+          // Fallback regex for raw IDs or partial URLs
+          const m = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/);
+          if (m) return m[1];
+        }
+        return null;
+      }
+
+      function revokeLocalVideo() {
+        if (localObjectUrl) {
+          el.localVideo.pause();
+          el.localVideo.removeAttribute('src');
+          el.localVideo.load();
+          URL.revokeObjectURL(localObjectUrl);
+          localObjectUrl = null;
+        }
+      }
+
+      function updateMuteUI() {
+        const hasVideo = (prefs.source === 'youtube' && currentYtId) || (prefs.source === 'local' && localObjectUrl);
+        el.btnMute.classList.toggle('hidden', !hasVideo);
+        if (!hasVideo) return;
+
+        const muted = prefs.source === 'local' ? el.localVideo.muted : isYtMuted;
+        el.iconMuted.classList.toggle('hidden', !muted);
+        el.iconUnmuted.classList.toggle('hidden', muted);
+        el.muteLabel.textContent = muted ? 'Muted' : 'Sound';
+      }
+
+      function toggleMute() {
+        if (prefs.source === 'local' && localObjectUrl) {
+          el.localVideo.muted = !el.localVideo.muted;
+          updateMuteUI();
+        } else if (prefs.source === 'youtube' && currentYtId) {
+          isYtMuted = !isYtMuted;
+          const cmd = isYtMuted ? 'mute' : 'unMute';
+          el.ytIframe.contentWindow?.postMessage(
+            JSON.stringify({ event: 'command', func: cmd, args: [] }),
+            '*'
+          );
+          updateMuteUI();
+        }
+      }
+
+      function loadYouTube(url) {
+        const id = parseYouTubeId(url);
+        if (!id) {
+          showToast('Invalid YouTube URL. Please check the link.');
+          return;
+        }
+        revokeLocalVideo();
+        currentYtId = id;
+        isYtMuted = true;
+        prefs.youtubeUrl = url.trim();
+        prefs.source = 'youtube';
+        savePrefs();
+
+        const embedUrl =
+          `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}` +
+          `?autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(id)}` +
+          `&controls=0&showinfo=0&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1&enablejsapi=1`;
+
+        el.ytIframe.src = embedUrl;
+        el.ytWrapper.style.display = 'block';
+        el.localVideo.style.display = 'none';
+        el.bgLayer.classList.remove('gradient');
+        updateSourceUI();
+        updateMuteUI();
+        showToast('YouTube background loaded');
+      }
+
+      function applySource(source) {
+        prefs.source = source;
+        savePrefs();
+        updateSourceUI();
+
+        if (source === 'none') {
+          revokeLocalVideo();
+          currentYtId = null;
+          el.ytIframe.src = 'about:blank';
+          el.ytWrapper.style.display = 'none';
+          el.localVideo.style.display = 'none';
+          el.bgLayer.classList.toggle('gradient', prefs.useGradient);
+        } else if (source === 'youtube') {
+          el.localVideo.style.display = 'none';
+          el.bgLayer.classList.remove('gradient');
+          if (prefs.youtubeUrl && !currentYtId) {
+            loadYouTube(prefs.youtubeUrl);
+          } else {
+            el.ytWrapper.style.display = currentYtId ? 'block' : 'none';
+          }
+        } else if (source === 'local') {
+          currentYtId = null;
+          el.ytIframe.src = 'about:blank';
+          el.ytWrapper.style.display = 'none';
+          el.bgLayer.classList.remove('gradient');
+          el.localVideo.style.display = localObjectUrl ? 'block' : 'none';
+        }
+        updateMuteUI();
+      }
+
+      function updateSourceUI() {
+        el.srcButtons.forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.source === prefs.source);
+        });
+        el.panelNone.classList.toggle('hidden', prefs.source !== 'none');
+        el.panelYoutube.classList.toggle('hidden', prefs.source !== 'youtube');
+        el.panelLocal.classList.toggle('hidden', prefs.source !== 'local');
+      }
+
+      /* ---------------- Apply Visual Prefs ---------------- */
+      function applyVisualPrefs() {
+        document.documentElement.style.setProperty('--overlay-opacity', prefs.dimOpacity / 100);
+        document.documentElement.style.setProperty('--clock-scale', prefs.clockScale / 100);
+        document.documentElement.style.setProperty('--clock-opacity', prefs.clockOpacity / 100);
+        document.documentElement.style.setProperty('--clock-color', prefs.clockColor);
+
+        el.valDim.textContent = `${prefs.dimOpacity}%`;
+        el.valScale.textContent = `${prefs.clockScale}%`;
+        el.valOpacity.textContent = `${prefs.clockOpacity}%`;
+
+        el.bgLayer.classList.toggle('gradient', prefs.source === 'none' && prefs.useGradient);
+        restartBurnInTimer();
+        updateClock();
+        scheduleNextTick();
+      }
+
+      function syncInputsFromPrefs() {
+        el.opt24h.checked = prefs.use24h;
+        el.optSeconds.checked = prefs.showSeconds;
+        el.optDate.checked = prefs.showDate;
+        el.optBurnIn.checked = prefs.burnInShift;
+        el.optGradient.checked = prefs.useGradient;
+        el.optDim.value = prefs.dimOpacity;
+        el.optScale.value = prefs.clockScale;
+        el.optOpacity.value = prefs.clockOpacity;
+        el.optColor.value = prefs.clockColor;
+        el.ytUrlInput.value = prefs.youtubeUrl || '';
+      }
+
+      /* ---------------- Event Listeners ---------------- */
+      el.btnFullscreen.addEventListener('click', toggleFullscreen);
+      el.btnMute.addEventListener('click', toggleMute);
+      el.btnWakeLock.addEventListener('click', toggleWakeLock);
+
+      el.btnSettings.addEventListener('click', () => {
+        el.drawer.classList.add('open');
+        document.body.classList.remove('idle');
+        clearTimeout(idleTimer);
+      });
+
+      el.btnCloseDrawer.addEventListener('click', () => {
+        el.drawer.classList.remove('open');
+        resetIdleTimer();
+      });
+
+      el.srcButtons.forEach((btn) => {
+        btn.addEventListener('click', () => applySource(btn.dataset.source));
+      });
+
+      el.optGradient.addEventListener('change', (e) => {
+        prefs.useGradient = e.target.checked;
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.btnLoadYt.addEventListener('click', () => loadYouTube(el.ytUrlInput.value));
+      el.ytUrlInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') loadYouTube(el.ytUrlInput.value);
+      });
+
+      el.localFileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        revokeLocalVideo();
+        localObjectUrl = URL.createObjectURL(file);
+        el.localFileName.textContent = file.name;
+        el.localVideo.src = localObjectUrl;
+        el.localVideo.muted = true;
+        el.localVideo.style.display = 'block';
+        el.localVideo.play().catch(() => {
+          showToast('Tap the screen to start video playback.');
+        });
+        prefs.source = 'local';
+        savePrefs();
+        updateSourceUI();
+        updateMuteUI();
+        showToast('Local video loaded');
+      });
+
+      el.optDim.addEventListener('input', (e) => {
+        prefs.dimOpacity = Number(e.target.value);
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.opt24h.addEventListener('change', (e) => {
+        prefs.use24h = e.target.checked;
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.optSeconds.addEventListener('change', (e) => {
+        prefs.showSeconds = e.target.checked;
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.optDate.addEventListener('change', (e) => {
+        prefs.showDate = e.target.checked;
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.optBurnIn.addEventListener('change', (e) => {
+        prefs.burnInShift = e.target.checked;
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.optScale.addEventListener('input', (e) => {
+        prefs.clockScale = Number(e.target.value);
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.optOpacity.addEventListener('input', (e) => {
+        prefs.clockOpacity = Number(e.target.value);
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.optColor.addEventListener('input', (e) => {
+        prefs.clockColor = e.target.value;
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      el.btnResetColor.addEventListener('click', () => {
+        prefs.clockColor = '#ffffff';
+        el.optColor.value = '#ffffff';
+        savePrefs();
+        applyVisualPrefs();
+      });
+
+      // Keyboard Shortcuts
+      document.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        const key = e.key.toLowerCase();
+        if (key === 'f') {
+          e.preventDefault();
+          toggleFullscreen();
+        } else if (key === 'h') {
+          e.preventDefault();
+          if (document.body.classList.contains('idle')) {
+            resetIdleTimer();
+          } else {
+            el.drawer.classList.remove('open');
+            clearTimeout(idleTimer);
+            document.body.classList.add('idle');
+          }
+        } else if (e.code === 'Space') {
+          e.preventDefault();
+          toggleMute();
+        } else if (key === 'escape') {
+          el.drawer.classList.remove('open');
+          resetIdleTimer();
+        }
+      });
+
+      // Clean up Object URL on page unload
+      window.addEventListener('beforeunload', revokeLocalVideo);
+
+      // Initialize
+      syncInputsFromPrefs();
+      applyVisualPrefs();
+      if (prefs.source === 'youtube' && prefs.youtubeUrl) {
+        loadYouTube(prefs.youtubeUrl);
+      } else {
+        applySource(prefs.source === 'local' ? 'none' : prefs.source);
+      }
+      resetIdleTimer();
+    })();
+  </script>
+</body>
+</html>
