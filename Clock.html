@@ -420,42 +420,6 @@
       border-color: var(--accent);
     }
 
-    .select-input {
-      width: 100%;
-      padding: 10px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--ui-border);
-      background: rgba(255, 255, 255, 0.08);
-      color: #ffffff;
-      font-size: 0.88rem;
-      outline: none;
-      cursor: pointer;
-    }
-
-    .select-input:focus {
-      border-color: var(--accent);
-    }
-
-    .select-input option {
-      background: #141418;
-      color: #ffffff;
-    }
-
-    /* Local Video Render-Scale Container */
-    #local-video {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      width: 100%;
-      height: 100%;
-      transform: translate(-50%, -50%);
-      transform-origin: center center;
-      object-fit: cover;
-      pointer-events: none;
-      display: none;
-      will-change: transform;
-    }
-
     .primary-btn {
       width: 100%;
       padding: 10px 14px;
@@ -553,14 +517,12 @@
   <div id="bg-layer">
     <video id="local-video" autoplay loop muted playsinline webkit-playsinline></video>
     <div id="yt-wrapper">
-      <div id="yt-player-mount"></div>
       <iframe
         id="yt-iframe"
         title="YouTube Background Video"
         allow="autoplay; encrypted-media; picture-in-picture"
         allowfullscreen
         referrerpolicy="strict-origin-when-cross-origin"
-        style="display:none;"
       ></iframe>
     </div>
   </div>
@@ -682,19 +644,6 @@
         <p class="hint-text">Plays directly on your device with zero upload using Object URLs. Safe for iOS & Android.</p>
       </div>
 
-      <div id="panel-resolution" class="section hidden">
-        <label for="opt-resolution" class="section-title">Video Resolution / Quality</label>
-        <select id="opt-resolution" class="select-input">
-          <option value="auto">Auto (Default)</option>
-          <option value="1080p">High (1080p)</option>
-          <option value="720p">Medium (720p)</option>
-          <option value="480p">Low (480p)</option>
-          <option value="360p">Data Saver (360p)</option>
-          <option value="240p">Eco (240p)</option>
-        </select>
-        <p id="resolution-status" class="hint-text"></p>
-      </div>
-
       <div>
         <div class="range-header">
           <label for="opt-dim">Background Dim</label>
@@ -792,8 +741,7 @@
         dimOpacity: 45,
         useGradient: false,
         source: 'none',
-        youtubeUrl: '',
-        videoResolution: 'auto'
+        youtubeUrl: ''
       };
 
       let prefs = { ...defaultPrefs };
@@ -809,7 +757,6 @@
         bgLayer: document.getElementById('bg-layer'),
         localVideo: document.getElementById('local-video'),
         ytWrapper: document.getElementById('yt-wrapper'),
-        ytPlayerMount: document.getElementById('yt-player-mount'),
         ytIframe: document.getElementById('yt-iframe'),
         dimOverlay: document.getElementById('dim-overlay'),
         clockContainer: document.getElementById('clock-container'),
@@ -839,9 +786,6 @@
         btnLoadYt: document.getElementById('btn-load-yt'),
         localFileInput: document.getElementById('local-file-input'),
         localFileName: document.getElementById('local-file-name'),
-        panelResolution: document.getElementById('panel-resolution'),
-        optResolution: document.getElementById('opt-resolution'),
-        resolutionStatus: document.getElementById('resolution-status'),
         optDim: document.getElementById('opt-dim'),
         valDim: document.getElementById('val-dim'),
         opt24h: document.getElementById('opt-24h'),
@@ -866,27 +810,27 @@
       let localObjectUrl = null;
       let isYtMuted = true;
       let currentYtId = null;
-      let ytPlayer = null;
-      let ytApiState = 'idle'; // idle | loading | ready | failed
-      let pendingYtId = null;
 
-      const YT_QUALITY_MAP = {
-        auto: 'default',
-        '1080p': 'hd1080',
-        '720p': 'hd720',
-        '480p': 'large',
-        '360p': 'medium',
-        '240p': 'small'
-      };
+      function savePrefs() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+        } catch (e) {}
+      }
 
-      const LOCAL_SCALE_MAP = {
-        auto: 1,
-        '1080p': 1,
-        '720p': 0.85,
-        '480p': 0.68,
-        '360p': 0.52,
-        '240p': 0.38
-      };
+      function showToast(msg, duration = 2600) {
+        el.toast.textContent = msg;
+        el.toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.remove('show');
+        }, duration);
+      }
+
+      /* ---------------- Clock Rendering ---------------- */
+      const dateFormatter = new Intl.DateTimeFormat(undefined, {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
         day: 'numeric'
       });
 
@@ -1089,250 +1033,13 @@
           updateMuteUI();
         } else if (prefs.source === 'youtube' && currentYtId) {
           isYtMuted = !isYtMuted;
-          if (ytPlayer && typeof ytPlayer.mute === 'function') {
-            if (isYtMuted) ytPlayer.mute();
-            else ytPlayer.unMute();
-          } else {
-            const cmd = isYtMuted ? 'mute' : 'unMute';
-            el.ytIframe.contentWindow?.postMessage(
-              JSON.stringify({ event: 'command', func: cmd, args: [] }),
-              '*'
-            );
-          }
+          const cmd = isYtMuted ? 'mute' : 'unMute';
+          el.ytIframe.contentWindow?.postMessage(
+            JSON.stringify({ event: 'command', func: cmd, args: [] }),
+            '*'
+          );
           updateMuteUI();
         }
-      }
-
-      function applyLocalVideoScaling() {
-        const res = prefs.videoResolution || 'auto';
-        const factor = LOCAL_SCALE_MAP[res] ?? 1;
-        const video = el.localVideo;
-
-        if (factor >= 1) {
-          video.style.width = '100%';
-          video.style.height = '100%';
-          video.style.transform = 'translate(-50%, -50%)';
-        } else {
-          // Downscale internal render layer and upscale via GPU transform
-          const inv = 1 / factor;
-          video.style.width = `${factor * 100}%`;
-          video.style.height = `${factor * 100}%`;
-          video.style.transform = `translate(-50%, -50%) scale(${inv})`;
-        }
-
-        updateResolutionStatus();
-      }
-
-      function applyYouTubeQuality() {
-        const q = YT_QUALITY_MAP[prefs.videoResolution] || 'default';
-        if (ytPlayer && typeof ytPlayer.setPlaybackQuality === 'function') {
-          try {
-            ytPlayer.setPlaybackQuality(q);
-          } catch (e) {}
-        }
-        updateResolutionStatus();
-      }
-
-      function updateResolutionStatus() {
-        const res = prefs.videoResolution || 'auto';
-        if (prefs.source === 'local') {
-          const vw = el.localVideo.videoWidth;
-          const vh = el.localVideo.videoHeight;
-          const nativeText = vw && vh ? `Native: ${vw}×${vh}` : 'Select a video to view native resolution';
-          const scalePct = Math.round((LOCAL_SCALE_MAP[res] ?? 1) * 100);
-          el.resolutionStatus.textContent = `${nativeText} · Render scale: ${scalePct}% (${res === 'auto' ? 'Auto' : res})`;
-        } else if (prefs.source === 'youtube') {
-          const apiNote = ytApiState === 'failed'
-            ? 'Fallback embed active. '
-            : '';
-          el.resolutionStatus.textContent = `${apiNote}YouTube may automatically adapt quality if the selected tier isn't available for this video or network speed.`;
-        } else {
-          el.resolutionStatus.textContent = '';
-        }
-      }
-
-      function ensureYouTubeApi(onReady) {
-        if (ytApiState === 'ready' && window.YT && window.YT.Player) {
-          onReady();
-          return;
-        }
-        if (ytApiState === 'failed') {
-          fallbackLoadYouTubeIframe(pendingYtId);
-          return;
-        }
-        if (ytApiState === 'loading') return;
-
-        ytApiState = 'loading';
-        const prevCallback = window.onYouTubeIframeAPIReady;
-        window.onYouTubeIframeAPIReady = () => {
-          ytApiState = 'ready';
-          if (typeof prevCallback === 'function') prevCallback();
-          if (pendingYtId) createOrLoadYtPlayer(pendingYtId);
-        };
-
-        const script = document.createElement('script');
-        script.src = 'https://www.youtube.com/iframe_api';
-        script.async = true;
-        script.onerror = () => {
-          ytApiState = 'failed';
-          if (pendingYtId) fallbackLoadYouTubeIframe(pendingYtId);
-          updateResolutionStatus();
-        };
-        document.head.appendChild(script);
-      }
-
-      function fallbackLoadYouTubeIframe(id) {
-        if (!id) return;
-        el.ytPlayerMount.style.display = 'none';
-        el.ytIframe.style.display = 'block';
-        const embedUrl =
-          `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}` +
-          `?autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(id)}` +
-          `&controls=0&showinfo=0&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1&enablejsapi=1`;
-        el.ytIframe.src = embedUrl;
-        updateResolutionStatus();
-      }
-
-      function createOrLoadYtPlayer(id) {
-        el.ytIframe.style.display = 'none';
-        el.ytIframe.src = 'about:blank';
-        el.ytPlayerMount.style.display = 'block';
-
-        if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
-          ytPlayer.loadVideoById({
-            videoId: id,
-            suggestedQuality: YT_QUALITY_MAP[prefs.videoResolution] || 'default'
-          });
-          if (isYtMuted) ytPlayer.mute();
-          else ytPlayer.unMute();
-          applyYouTubeQuality();
-          return;
-        }
-
-        // Replace mount element so YT.Player binds cleanly
-        el.ytPlayerMount.innerHTML = '<div id="yt-player-inner"></div>';
-        ytPlayer = new window.YT.Player('yt-player-inner', {
-          videoId: id,
-          host: 'https://www.youtube-nocookie.com',
-          playerVars: {
-            autoplay: 1,
-            mute: 1,
-            loop: 1,
-            playlist: id,
-            controls: 0,
-            rel: 0,
-            modestbranding: 1,
-            iv_load_policy: 3,
-            playsinline: 1
-          },
-          events: {
-            onReady: (e) => {
-              e.target.mute();
-              e.target.playVideo();
-              applyYouTubeQuality();
-            },
-            onStateChange: (e) => {
-              if (e.data === window.YT.PlayerState.PLAYING) {
-                applyYouTubeQuality();
-              } else if (e.data === window.YT.PlayerState.ENDED) {
-                e.target.playVideo();
-              }
-            }
-          }
-        });
-
-        // Apply cover CSS to the generated iframe
-        const generatedIframe = el.ytPlayerMount.querySelector('iframe');
-        if (generatedIframe) {
-          generatedIframe.id = 'yt-iframe-api';
-          generatedIframe.style.position = 'absolute';
-          generatedIframe.style.top = '50%';
-          generatedIframe.style.left = '50%';
-          generatedIframe.style.width = '100vw';
-          generatedIframe.style.height = '56.25vw';
-          generatedIframe.style.minHeight = '100dvh';
-          generatedIframe.style.minWidth = '177.78dvh';
-          generatedIframe.style.transform = 'translate(-50%, -50%) scale(1.06)';
-          generatedIframe.style.border = '0';
-          generatedIframe.style.pointerEvents = 'none';
-        }
-      }
-
-      function loadYouTube(url) {
-        const id = parseYouTubeId(url);
-        if (!id) {
-          showToast('Invalid YouTube URL. Please check the link.');
-          return;
-        }
-        revokeLocalVideo();
-        currentYtId = id;
-        pendingYtId = id;
-        isYtMuted = true;
-        prefs.youtubeUrl = url.trim();
-        prefs.source = 'youtube';
-        savePrefs();
-
-        el.ytWrapper.style.display = 'block';
-        el.localVideo.style.display = 'none';
-        el.bgLayer.classList.remove('gradient');
-
-        ensureYouTubeApi(() => createOrLoadYtPlayer(id));
-
-        updateSourceUI();
-        updateMuteUI();
-        updateResolutionStatus();
-        showToast('YouTube background loaded');
-      }
-
-      function applySource(source) {
-        prefs.source = source;
-        savePrefs();
-        updateSourceUI();
-
-        if (source === 'none') {
-          revokeLocalVideo();
-          currentYtId = null;
-          pendingYtId = null;
-          if (ytPlayer && typeof ytPlayer.stopVideo === 'function') {
-            try { ytPlayer.stopVideo(); } catch (e) {}
-          }
-          el.ytIframe.src = 'about:blank';
-          el.ytWrapper.style.display = 'none';
-          el.localVideo.style.display = 'none';
-          el.bgLayer.classList.toggle('gradient', prefs.useGradient);
-        } else if (source === 'youtube') {
-          el.localVideo.style.display = 'none';
-          el.bgLayer.classList.remove('gradient');
-          if (prefs.youtubeUrl && !currentYtId) {
-            loadYouTube(prefs.youtubeUrl);
-          } else {
-            el.ytWrapper.style.display = currentYtId ? 'block' : 'none';
-          }
-        } else if (source === 'local') {
-          currentYtId = null;
-          pendingYtId = null;
-          if (ytPlayer && typeof ytPlayer.stopVideo === 'function') {
-            try { ytPlayer.stopVideo(); } catch (e) {}
-          }
-          el.ytIframe.src = 'about:blank';
-          el.ytWrapper.style.display = 'none';
-          el.bgLayer.classList.remove('gradient');
-          el.localVideo.style.display = localObjectUrl ? 'block' : 'none';
-          applyLocalVideoScaling();
-        }
-        updateMuteUI();
-        updateResolutionStatus();
-      }
-
-      function updateSourceUI() {
-        el.srcButtons.forEach((btn) => {
-          btn.classList.toggle('active', btn.dataset.source === prefs.source);
-        });
-        el.panelNone.classList.toggle('hidden', prefs.source !== 'none');
-        el.panelYoutube.classList.toggle('hidden', prefs.source !== 'youtube');
-        el.panelLocal.classList.toggle('hidden', prefs.source !== 'local');
-        el.panelResolution.classList.toggle('hidden', prefs.source === 'none');
-      }
       }
 
       function loadYouTube(url) {
@@ -1429,7 +1136,6 @@
         el.optOpacity.value = prefs.clockOpacity;
         el.optColor.value = prefs.clockColor;
         el.ytUrlInput.value = prefs.youtubeUrl || '';
-        el.optResolution.value = prefs.videoResolution || 'auto';
       }
 
       /* ---------------- Event Listeners ---------------- */
@@ -1479,23 +1185,7 @@
         savePrefs();
         updateSourceUI();
         updateMuteUI();
-        applyLocalVideoScaling();
         showToast('Local video loaded');
-      });
-
-      el.localVideo.addEventListener('loadedmetadata', () => {
-        applyLocalVideoScaling();
-      });
-
-      el.optResolution.addEventListener('change', (e) => {
-        prefs.videoResolution = e.target.value;
-        savePrefs();
-        if (prefs.source === 'youtube') {
-          applyYouTubeQuality();
-        } else if (prefs.source === 'local') {
-          applyLocalVideoScaling();
-        }
-        showToast(`Video quality set to ${e.target.options[e.target.selectedIndex].text}`);
       });
 
       el.optDim.addEventListener('input', (e) => {
